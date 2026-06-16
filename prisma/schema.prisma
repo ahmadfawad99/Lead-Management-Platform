@@ -1,0 +1,434 @@
+// Prisma Schema for Lead Management Platform (Multi-Tenant SaaS)
+// POC: SQLite   Production swap: PostgreSQL
+// All tables are tenant-scoped via tenantId FK for full data isolation
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─── TENANT & USER MANAGEMENT ───────────────────────────────────────────────
+
+model Tenant {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  plan        String   @default("starter") // starter | pro | enterprise
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users              TenantUser[]
+  leadSources        LeadSource[]
+  uploads            Upload[]
+  masterLeads        MasterLead[]
+  suppressionLists   SuppressionList[]
+  customers          Customer[]
+  matchingRules      MatchingRule[]
+  processingJobs     ProcessingJob[]
+  dailyUserMetrics   DailyUserMetrics[]
+  dailySourceMetrics DailySourceMetrics[]
+  tenantUsageMetrics TenantUsageMetrics[]
+  auditLogs          AuditLog[]
+  activityLogs       ActivityLog[]
+  exports            Export[]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  isOnboarded  Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tenants            TenantUser[]
+  uploads            Upload[]
+  dailyUserMetrics   DailyUserMetrics[]
+  auditLogs          AuditLog[]
+  activityLogs       ActivityLog[]
+  exports            Export[]
+  suppressionUploads SuppressionUploadLog[]
+}
+
+model TenantUser {
+  id       String   @id @default(cuid())
+  tenantId String
+  userId   String
+  role     String   // EXECUTIVE | SUPERVISOR | ADMIN
+  joinedAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@unique([tenantId, userId])
+  @@index([tenantId])
+  @@index([userId])
+}
+
+// ─── LEAD SOURCES ────────────────────────────────────────────────────────────
+
+model LeadSource {
+  id       String @id @default(cuid())
+  tenantId String
+  name     String // Apollo | LinkedIn | YellowPages | Yelp | Lead411 | Scraper.io | Other
+
+  tenant             Tenant               @relation(fields: [tenantId], references: [id])
+  uploads            Upload[]
+  dailySourceMetrics DailySourceMetrics[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+}
+
+// ─── LEAD UPLOAD & PROCESSING ────────────────────────────────────────────────
+
+model Upload {
+  id           String   @id @default(cuid())
+  tenantId     String
+  userId       String
+  sourceId     String?
+  filename     String
+  originalName String
+  fileSize     Int      @default(0) // bytes
+  totalRows    Int      @default(0)
+  status       String   @default("PENDING") // PENDING | PROCESSING | DONE | FAILED
+  matchFields  String   @default("email")   // comma-separated columns used for deduplication
+  masterCommitted Boolean @default(false)  // true after unique leads are written to master DB
+  storagePath  String   // local path (POC) → swap to S3/R2 URL in prod
+  uploadedAt   DateTime @default(now())
+  processedAt  DateTime?
+  downloadedAt DateTime?
+  errorMessage String?
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id])
+  user           User            @relation(fields: [userId], references: [id])
+  source         LeadSource?     @relation(fields: [sourceId], references: [id])
+  uploadBatches  UploadBatch[]
+  uploadRows     UploadRow[]
+  processingJobs ProcessingJob[]
+  exports        Export[]
+
+  @@index([tenantId])
+  @@index([userId])
+  @@index([status])
+  @@index([uploadedAt])
+}
+
+model UploadBatch {
+  id           String    @id @default(cuid())
+  uploadId     String
+  batchIndex   Int
+  size         Int       // number of rows in this batch
+  status       String    @default("PENDING") // PENDING | DONE | FAILED
+  processedAt  DateTime?
+
+  upload     Upload      @relation(fields: [uploadId], references: [id])
+  uploadRows UploadRow[]
+
+  @@index([uploadId])
+}
+
+model UploadRow {
+  id              String   @id @default(cuid())
+  uploadId        String
+  batchId         String?
+  rowIndex        Int
+  // Raw input fields
+  email           String
+  name            String?
+  company         String?
+  jobTitle        String?
+  phone           String?
+  linkedinUrl     String?
+  source          String?  // raw source field from file
+  rawData         String   // JSON of all original columns
+  // Normalized fields (after normalization step)
+  normalizedEmail String?
+  normalizedPhone String?
+  normalizedDomain String?
+  // Classification output
+  status          String   @default("PENDING") // UNIQUE | DUPLICATE | UNSUB | EXISTING_CUSTOMER | NOT_INTERESTED | PENDING
+  matchedSource   String?  // which list triggered the status
+  reason          String?  // human-readable reason
+  processedAt     DateTime?
+
+  upload     Upload       @relation(fields: [uploadId], references: [id])
+  batch      UploadBatch? @relation(fields: [batchId], references: [id])
+  exportRows ExportRow[]
+
+  @@index([uploadId])
+  @@index([batchId])
+  @@index([status])
+  @@index([normalizedEmail])
+}
+
+// ─── MASTER LEAD REPOSITORY ──────────────────────────────────────────────────
+
+model MasterLead {
+  id              String   @id @default(cuid())
+  tenantId        String
+  email           String
+  normalizedEmail String
+  name            String?
+  company         String?
+  phone           String?
+  normalizedPhone String?
+  linkedinUrl     String?
+  normalizedLinkedin String?
+  source          String?
+  addedAt         DateTime @default(now())
+  addedByUploadId String?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  // Unique per tenant — production: partial unique index per tenant
+  @@unique([tenantId, normalizedEmail])
+  @@index([tenantId])
+  @@index([normalizedEmail])
+  @@index([normalizedPhone])
+  @@index([normalizedLinkedin])
+  @@index([name])
+  @@index([company])
+}
+
+// ─── SUPPRESSION & CUSTOMER MATCHING ─────────────────────────────────────────
+
+model SuppressionList {
+  id          String   @id @default(cuid())
+  tenantId    String
+  name        String
+  type        String   // UNSUBSCRIBE | NOT_INTERESTED
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  isActive    Boolean  @default(true)
+
+  tenant  Tenant                 @relation(fields: [tenantId], references: [id])
+  entries SuppressionListEntry[]
+  logs    SuppressionUploadLog[]
+
+  @@index([tenantId])
+  @@index([type])
+}
+
+model SuppressionListEntry {
+  id              String   @id @default(cuid())
+  listId          String
+  email           String
+  normalizedEmail String
+  addedAt         DateTime @default(now())
+
+  list SuppressionList @relation(fields: [listId], references: [id])
+
+  @@unique([listId, normalizedEmail])
+  @@index([listId])
+  @@index([normalizedEmail])
+}
+
+model SuppressionUploadLog {
+  id         String   @id @default(cuid())
+  listId     String
+  userId     String
+  filename   String
+  recordCount Int
+  uploadedAt DateTime @default(now())
+
+  list SuppressionList @relation(fields: [listId], references: [id])
+  user User            @relation(fields: [userId], references: [id])
+}
+
+model Customer {
+  id          String   @id @default(cuid())
+  tenantId    String
+  companyName String
+  domain      String?
+  createdAt   DateTime @default(now())
+
+  tenant   Tenant            @relation(fields: [tenantId], references: [id])
+  contacts CustomerContact[]
+
+  @@index([tenantId])
+  @@index([domain])
+}
+
+model CustomerContact {
+  id              String   @id @default(cuid())
+  customerId      String
+  email           String
+  normalizedEmail String
+  name            String?
+  addedAt         DateTime @default(now())
+
+  customer Customer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId])
+  @@index([normalizedEmail])
+}
+
+model MatchingRule {
+  id        String  @id @default(cuid())
+  tenantId  String
+  field     String  // EMAIL | PHONE | LINKEDIN_URL | DOMAIN | COMPANY
+  matchType String  @default("EXACT") // EXACT | NORMALIZED
+  priority  Int     // lower = checked first
+  enabled   Boolean @default(true)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+  @@index([priority])
+}
+
+// ─── PROCESSING JOBS ─────────────────────────────────────────────────────────
+// POC: inline async processing.  Production: swap to Redis + Sidekiq/BullMQ
+
+model ProcessingJob {
+  id          String    @id @default(cuid())
+  tenantId    String
+  uploadId    String
+  status      String    @default("QUEUED") // QUEUED | RUNNING | DONE | FAILED
+  progress    Int       @default(0) // 0-100 percent
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  stats       String?   // JSON: { unique, duplicate, unsub, existing, notInterested }
+  errorMessage String?
+  createdAt   DateTime  @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  upload Upload @relation(fields: [uploadId], references: [id])
+
+  @@index([tenantId])
+  @@index([uploadId])
+  @@index([status])
+}
+
+// ─── REPORTING & METRICS (pre-aggregated for fast dashboards) ─────────────────
+
+model DailyUserMetrics {
+  id                  String   @id @default(cuid())
+  tenantId            String
+  userId              String
+  date                String   // YYYY-MM-DD
+  uploadsCount        Int      @default(0)
+  totalRows           Int      @default(0)
+  uniqueCount         Int      @default(0)
+  duplicateCount      Int      @default(0)
+  unsubCount          Int      @default(0)
+  existingCustomerCount Int    @default(0)
+  notInterestedCount  Int      @default(0)
+  reviewCount         Int      @default(0)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@unique([tenantId, userId, date])
+  @@index([tenantId, date])
+}
+
+model DailySourceMetrics {
+  id             String @id @default(cuid())
+  tenantId       String
+  sourceId       String
+  date           String // YYYY-MM-DD
+  uploadsCount   Int    @default(0)
+  totalRows      Int    @default(0)
+  uniqueCount    Int    @default(0)
+  duplicateCount Int    @default(0)
+  unsubCount     Int    @default(0)
+  existingCustomerCount Int @default(0)
+  notInterestedCount    Int @default(0)
+  reviewCount           Int @default(0)
+
+  tenant Tenant     @relation(fields: [tenantId], references: [id])
+  source LeadSource @relation(fields: [sourceId], references: [id])
+
+  @@unique([tenantId, sourceId, date])
+  @@index([tenantId, date])
+}
+
+model TenantUsageMetrics {
+  id           String @id @default(cuid())
+  tenantId     String
+  date         String // YYYY-MM-DD
+  totalUploads Int    @default(0)
+  totalRows    Int    @default(0)
+  totalUnique  Int    @default(0)
+  totalReview  Int    @default(0)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, date])
+  @@index([tenantId, date])
+}
+
+// ─── AUDIT & EXPORT ───────────────────────────────────────────────────────────
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String
+  action    String   // UPLOAD_CREATED | SUPPRESSION_ADDED | USER_CREATED | etc.
+  entity    String   // Upload | SuppressionList | User | etc.
+  entityId  String
+  diff      String?  // JSON of before/after
+  ipAddress String?
+  timestamp DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@index([tenantId])
+  @@index([userId])
+  @@index([timestamp])
+}
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String
+  event     String   // file_uploaded | download_started | login | etc.
+  metadata  String?  // JSON
+  timestamp DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@index([tenantId])
+  @@index([userId])
+  @@index([timestamp])
+}
+
+model Export {
+  id         String   @id @default(cuid())
+  tenantId   String
+  userId     String
+  uploadId   String
+  format     String   @default("CSV") // CSV | XLSX
+  storagePath String  // local path / S3 URL in prod
+  exportedAt DateTime @default(now())
+  rowCount   Int      @default(0)
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id])
+  user       User        @relation(fields: [userId], references: [id])
+  upload     Upload      @relation(fields: [uploadId], references: [id])
+  exportRows ExportRow[]
+
+  @@index([tenantId])
+  @@index([uploadId])
+}
+
+model ExportRow {
+  id          String @id @default(cuid())
+  exportId    String
+  uploadRowId String
+
+  export    Export    @relation(fields: [exportId], references: [id])
+  uploadRow UploadRow @relation(fields: [uploadRowId], references: [id])
+
+  @@index([exportId])
+}

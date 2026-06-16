@@ -1,0 +1,7 @@
+email,first_name,last_name,company_name,title,phone,linkedin,source_website
+unsub1@example.com,James,Unsub,Ghost Co,Manager,1234567890,linkedin.com/in/junsub,apollo.io
+lead1@masterdomain1.com,Robert,Duplicate,Old Master,Director,0987654321,linkedin.com/in/rdup,linkedin.com
+campaign_lead_99@target.com,Linda,Target,Bullseye Ltd,VP Marketing,555-9999,linkedin.com/in/ltarget,scraper.io
+contact5@innovate.io,Alice,Customer,Innovate,Engineer,555-1111,linkedin.com/in/acustomer,lead411
+notinterested5@example.com,Kevin,Rejected,No Interest,Sales,555-2222,linkedin.com/in/kreject,yelp.com
+new_marketing_hit@success.com,Victor,Victory,Win Corp,CEO,555-7777,linkedin.com/in/vvictory,scraper.io

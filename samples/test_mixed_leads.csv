@@ -1,0 +1,11 @@
+email,name,company,job_title,phone,source
+unsub5@example.com,John Unsub,Old Co,Manager,555-0101,Apollo
+contact10@techcorp.com,Sarah Customer,Tech Corp,Director,555-0102,LinkedIn
+notinterested50@example.com,Mike Refusal,No Way Inc,VP,555-0103,YellowPages
+lead500@masterdomain6.com,Existing Lead,Master Co,CEO,555-0104,Yelp
+fresh_lead_1@newbiz.com,New Prospect 1,New Biz,Founder,555-0105,Scraper.io
+fresh_lead_2@startup.io,New Prospect 2,Startup IO,CTO,555-0106,Lead411
+unsub150@example.com,Another Unsub,Gone Ltd,Analyst,555-0107,Apollo
+contact2@innovate.io,Jane Innovate,Innovate IO,Lead,555-0108,LinkedIn
+lead10000@masterdomain101.com,Old Lead,Legacy Corp,Sales,555-0109,YellowPages
+brand_new_person@discovery.com,Discovery Mike,Discovery Ltd,Owner,555-0110,Scraper.io

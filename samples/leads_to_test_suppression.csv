@@ -1,0 +1,6 @@
+email,name,company
+block_me_1@test.com,Mark Blocked,Test Co
+allow_me@test.com,Sarah Allow,Good Co
+block_me_2@test.com,Dave Blocked,Test Co
+suppress_this_one@company.io,Jane Suppress,Company IO
+i_am_unique@startup.com,unique User,Startup Inc
